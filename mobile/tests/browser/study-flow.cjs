@@ -149,7 +149,8 @@ test("a personal course reuses practice, references, knowledge and account-scope
   await page.locator('#mobile-tabs [data-study-tab="practice"]').click();
   await picker.click();
   await page.getByRole("button", { name: "习概题库", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector(".brand h1")?.textContent === "习概题库" &&
+  await page.waitForFunction(() => document.documentElement.dataset.studyReady === "true" &&
+    document.querySelector(".brand h1")?.textContent === "习概题库" &&
     !document.querySelector("main").inert && state.session);
   assert.equal(await page.evaluate(() => current()?.id), mainId);
   assert.equal(await page.evaluate(() => Object.hasOwn(state.history, "fixture-art-1")), false);
