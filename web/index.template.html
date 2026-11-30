@@ -61,6 +61,14 @@
       </button>
     </div>
   </dialog>
+  <dialog id="course-dialog" class="account-dialog glass quiz-sheet" aria-labelledby="course-dialog-heading">
+    <div class="account-dialog-header" data-sheet-handle>
+      <h2 id="course-dialog-heading">选择课程</h2>
+      <button id="course-close" type="button" autofocus>关闭</button>
+    </div>
+    <div id="course-options" class="actions" role="group" aria-label="课程"></div>
+    <p id="course-status" role="status"></p>
+  </dialog>
   <dialog id="account-dialog" class="account-dialog glass quiz-sheet" aria-labelledby="account-heading">
     <div class="account-dialog-header" data-sheet-handle>
       <h2 id="account-heading">同步学习进度</h2>
@@ -135,6 +143,9 @@
   <div class="wrap page-layout">
   <main>
     <section id="overview" class="overview adventure-overview" aria-labelledby="course-title">
+      <button type="button" class="leaderboard-entry" data-course-picker aria-haspopup="dialog" aria-controls="course-dialog" hidden>
+        <span data-current-course></span><span>切换课程 ›</span>
+      </button>
       <div id="bank-selector" class="bank-selector" role="group" aria-label="练习题库" hidden>
         <button type="button" data-study-bank="all" aria-pressed="true">全部题库</button>
         <button type="button" data-study-bank="sizheng" aria-pressed="false">思政云</button>
@@ -631,6 +642,11 @@
         <button id="leaderboard-edit" type="button"></button>
       </footer>
     </dialog>
+    <section id="course-private-desk" class="panel tab-page" hidden aria-labelledby="course-private-desk-heading">
+      <h2 id="course-private-desk-heading">同桌共学</h2>
+      <p>切回习概题库，继续与同桌共学。</p>
+      <button id="course-desk-main" type="button">切换到习概题库</button>
+    </section>
     <section id="desk" class="desk-page" hidden aria-labelledby="desk-heading">
       <header class="desk-heading">
         <h2 id="desk-heading" tabindex="-1">一起学</h2>
@@ -1177,6 +1193,7 @@
 <!-- quiz:script:question-catalog -->
 <!-- quiz:script:cloud-config -->
 <!-- quiz:script:account -->
+<!-- quiz:script:courses -->
 <!-- quiz:script:liquid-glass -->
 <!-- quiz:script:sheet-motion -->
 <!-- quiz:script:avatar-transform -->

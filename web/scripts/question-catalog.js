@@ -37,7 +37,7 @@
   function canonicalRows(pool) {
     const shared=indexSharedQuestions(pool);
     return pool.map(item=>({id:item.id,canonicalId:shared.get(item.id)?.[0] || item.id,
-      chapter:item.chapter,type:item.type,answerable:item.type!=="填空" && item.review_status==="可练习"}));
+      chapter:item.chapter,type:item.type,answerable:item.type!=="填空" && item.type!=="简答" && item.review_status==="可练习"}));
   }
   return {questionTextKey,inBank,indexSharedQuestions,canonicalRows};
 });

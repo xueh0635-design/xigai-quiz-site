@@ -53,6 +53,123 @@ async function context(t) {
 }
 const ready = (page) => page.waitForFunction(() => document.documentElement.dataset.studyReady === "true");
 
+test("a personal course reuses practice, references, knowledge and account-scoped progress", async (t) => {
+  const ctx = await context(t);
+  const owner = "10000000-0000-4000-8000-000000000001";
+  const other = "10000000-0000-4000-8000-000000000002";
+  const topic = "专题练习";
+  const item = (number, type, answer, options = {}) => ({
+    id: `fixture-art-${number}`, number, type, stem: `题面 ${number}`, chapter: topic,
+    options, answer, review_status: "可练习", source: "自测",
+  });
+  const course = { course_id: "fixture-art", title: "艺术练习", bank_version: "fixture-v1", content: {
+    topics: { [topic]: "专题说明" },
+    questions: [
+      item(1, "单选", ["B"], { A: "甲", B: "乙" }),
+      item(2, "多选", ["A", "C"], { A: "甲", B: "乙", C: "丙" }),
+      item(3, "判断", ["B"], { A: "对", B: "错" }),
+      item(4, "填空", ["第一空", "第二空"]),
+      item(5, "简答", ["参考答案正文"]),
+    ],
+    knowledge: { concepts: [{ id: "art", chapter: topic, title: "艺术作品", keywords: ["题面"], summary: "形式与内容" }] },
+  } };
+  const calls = [];
+  await ctx.exposeBinding("trackCourseSync", (_source, call) => calls.push(call));
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(({ id, course }) => {
+    const originalFetch = window.fetch;
+    window.fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
+      const path = url.pathname;
+      if (path.endsWith("/quiz_members")) return Response.json([{ account_id: id }]);
+      if (path.endsWith("/quiz_personal_courses")) return Response.json(url.searchParams.get("account_id") === `eq.${id}` ? [course] : []);
+      if (path.endsWith("/quiz_sync_v2") || path.endsWith("/quiz_personal_course_sync")) {
+        const body = input instanceof Request ? await input.clone().json() : JSON.parse(init.body);
+        await window.trackCourseSync({ path, ...body });
+        return Response.json({ version: 2, rows: [], attemptRows: [], next_cursor: body.cursor,
+          has_more: false, ack: { changes: body.changes.map((value) => value.change_id),
+            attempts: body.attempts.map((value) => value.event_id) } });
+      }
+      return originalFetch(input, init);
+    };
+    if (sessionStorage.getItem("course-tested-auth")) return;
+    sessionStorage.setItem("course-tested-auth", "true");
+    const expiry = Math.floor(Date.now() / 1000) + 3600;
+    const base64 = (part) => btoa(JSON.stringify(part)).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
+    const token = base64({ alg: "HS256", typ: "JWT" }) + "." + base64({ sub: id, exp: expiry }) + ".test";
+    localStorage.setItem("xigai-supabase-auth-v1", JSON.stringify({
+      access_token: token, refresh_token: "fixture", expires_at: expiry, user: { id, email: "fixture@example.com" },
+    }));
+  }, { id: owner, course });
+  await page.goto(origin + "/docs/index.html"); await ready(page);
+  const picker = page.locator("[data-course-picker]");
+  try { await picker.waitFor({ state: "visible", timeout: 10000 }); }
+  catch (error) {
+    const state = await page.evaluate((id) => ({ label: document.getElementById("account-label").textContent,
+      ready: document.documentElement.dataset.studyReady, account: window.QuizAccount.cachedAccountId() === id,
+      courseCached: Boolean(localStorage.getItem(`xigai-course-content-v1:${id}`)) }), owner);
+    throw new Error(`Course picker did not load: ${JSON.stringify(state)} ${JSON.stringify(errors)}`, { cause: error });
+  }
+  const mainId = await page.evaluate(async () => {
+    const first = questions.find((q) => q.type === "单选");
+    start([first.id, questions.find((q) => q.type === "判断").id], "practice");
+    await sync.flush();
+    return first.id;
+  });
+  await page.locator("#back").click();
+  await picker.click();
+  await page.getByRole("button", { name: "艺术练习", exact: true }).click();
+  await ready(page);
+  await page.waitForFunction(() => document.querySelector(".brand h1")?.textContent === "艺术练习" && !document.querySelector("main").inert);
+  assert.equal(await page.locator("#inventory").textContent(), "5 道原题");
+  assert.equal(await page.locator('#types input[value="简答"]').count(), 1);
+
+  await page.locator("#adventure-start").click();
+  await page.locator("#options button").first().click();
+  assert.equal(await page.locator("#feedback").getAttribute("data-state"), "incorrect");
+  await page.locator("#star").click();
+  await page.evaluate(async () => {
+    goToQuestion(1);
+    choose("A"); choose("C"); submit();
+    goToQuestion(2);
+    choose("B");
+    goToQuestion(3);
+    await sync.flush();
+  });
+  assert.equal(await page.locator("#answer-heading").textContent(), "参考答案");
+  assert.match(await page.locator("#answer-text").textContent(), /第 1 空.*第一空\n第 2 空.*第二空/);
+  await page.evaluate(() => goToQuestion(4));
+  assert.equal(await page.locator("#answer-text").textContent(), "参考答案正文");
+  await page.waitForFunction(() => !document.querySelector("main").inert);
+  await page.locator('#mobile-tabs [data-study-tab="knowledge"]').click();
+  assert.match(await page.locator("#knowledge-count").textContent(), /1 道有考点线索/);
+  assert.equal(await page.locator("#knowledge-wrong").textContent(), "1");
+  await page.locator('#mobile-tabs [data-study-tab="practice"]').click();
+  await picker.click();
+  await page.getByRole("button", { name: "习概题库", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".brand h1")?.textContent === "习概题库" &&
+    !document.querySelector("main").inert && state.session);
+  assert.equal(await page.evaluate(() => current()?.id), mainId);
+  assert.equal(await page.evaluate(() => Object.hasOwn(state.history, "fixture-art-1")), false);
+  assert.ok(calls.some((call) => call.expected_course === "fixture-art" && call.attempts.some((value) =>
+    value.question_id === "fixture-art-1" && value.catalog_version === "fixture-v1")));
+  assert.ok(calls.filter((call) => call.path.endsWith("quiz_sync_v2")).every((call) =>
+    call.attempts.every((value) => !value.question_id.startsWith("fixture-art"))));
+
+  await page.evaluate(({ owner, other }) => {
+    const auth = JSON.parse(localStorage.getItem("xigai-supabase-auth-v1"));
+    auth.user.id = other;
+    localStorage.setItem("xigai-supabase-auth-v1", JSON.stringify(auth));
+    localStorage.setItem(`xigai-selected-course-v1:${owner}`, "fixture-art");
+  }, { owner, other });
+  await page.reload();
+  await ready(page);
+  assert.equal(await page.locator(".brand h1").textContent(), "习概题库");
+  assert.deepEqual(errors, []);
+});
+
 test("two real browser tabs keep both offline outboxes after both pages close", async (t) => {
   const ctx = await context(t);
   const a = await ctx.newPage(), b = await ctx.newPage();

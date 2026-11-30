@@ -9,6 +9,7 @@ const config = window.QuizCloud;
 const byId = (id) => document.getElementById(id);
 const accountLabel = () => byId("account-label");
 const accountKey = (id) => "xigai-account-v1:" + id;
+const authStorageKey = "xigai-supabase-auth-v1";
 const legacyKinds = new Set(["history", "star", "note", "session"]);
 const wrongReviewDraft = (row) => row.kind === "draft" && row.payload?.wrongBookReview === true &&
   row.payload.sid === row.record_key && Array.isArray(row.payload.ids);
@@ -149,8 +150,10 @@ function attachRecovery(dialog, loginForm, canStart, restoreLogin) {
 
 function connect(callbacks) {
   if (!config?.url || !config?.key) return null;
+  const courses = window.QuizCourses;
+  const course = courses?.active?.course_id;
   const client = createClient(config.url, config.key, {
-    auth: { storageKey: "xigai-supabase-auth-v1", detectSessionInUrl: false },
+    auth: { storageKey: authStorageKey, detectSessionInUrl: false },
   });
   let actor = null;
   let scopeReady = true;
@@ -166,6 +169,7 @@ function connect(callbacks) {
   let inFlight = null;
   let refreshAgain = false;
   let enrolled = false;
+  let checkedCoursesAt = 0;
 
   function giveState(reset) {
     callbacks.receive(stateFromCache(cache), reset);
@@ -256,6 +260,34 @@ function connect(callbacks) {
         }
         enrolled = true;
       }
+      if (courses && Date.now() - checkedCoursesAt > 5 * 60 * 1000) {
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), 8000);
+        try {
+          const { data, error } = await client.from("quiz_personal_courses")
+            .select("course_id,title,bank_version,content")
+            .eq("account_id", profile.id).order("course_id").abortSignal(abort.signal);
+          if (!sameAccount()) return;
+          if (!error) {
+            checkedCoursesAt = Date.now();
+            courses.receive(profile.id, data);
+          }
+        } catch {
+          // A temporary course-list failure must not prevent progress sync.
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      if (course) {
+        try {
+          await refreshV2(target, sameAccount, profile.id);
+        } catch (error) {
+          if (!sameAccount() || error?.message !== "quiz_cursor_ahead") throw error;
+          cache = await target.accept({ resetCursor: true });
+          await refreshV2(target, sameAccount, profile.id);
+        }
+        return;
+      }
       if (Date.now() >= cache.v2RetryAt) {
         try {
           await refreshV2(target, sameAccount, profile.id);
@@ -329,9 +361,10 @@ function connect(callbacks) {
     let more = true;
     while (more || page < changes.length || page < attempts.length) {
       const requestCursor = cache.cursor;
-      const request = client.rpc("quiz_sync_v2", {
+      const request = client.rpc(course ? "quiz_personal_course_sync" : "quiz_sync_v2", {
         expected_account: accountId, changes: changes[page] || [], attempts: attempts[page] || [],
         cursor: requestCursor, page_size: 200,
+        ...(course ? { expected_course: course } : {}),
       });
       const response = await (typeof request.abortSignal === "function"
         ? request.abortSignal(AbortSignal.timeout(15000)) : request);
@@ -358,6 +391,7 @@ function connect(callbacks) {
   }
 
   async function switchAccount(user) {
+    if (courses?.updateAccount(user?.id ?? null)) return null;
     if (user?.id === actor?.id) return storeReady;
     generation += 1;
     const epoch = generation;
@@ -368,6 +402,7 @@ function connect(callbacks) {
     if (previousStore) localWrites.finally(() => previousStore.close());
     actor = user || null;
     enrolled = false;
+    checkedCoursesAt = 0;
     storageFailed = false;
     callbacks.accountChanged?.(actor?.id ?? null);
     if (actor) {
@@ -378,7 +413,9 @@ function connect(callbacks) {
       byId("account-form").hidden = true;
       byId("account-active").hidden = false;
       accountLabel().textContent = "等待同步…";
-      storeReady = createQuizStore({ scope: "account:" + accountId, legacyKey: accountKey(accountId),
+      storeReady = createQuizStore({
+        scope: course ? `account:${accountId}:course:${course}` : "account:" + accountId,
+        legacyKey: course ? undefined : accountKey(accountId),
         randomId: callbacks.randomId }).then(async (next) => {
         if (epoch !== generation) return next;
         store = next;
@@ -702,4 +739,11 @@ function* pendingBatches(records) {
   if (batch.length) yield batch;
 }
 
-window.QuizAccount = { connect };
+function cachedAccountId() {
+  try {
+    const id = JSON.parse(localStorage.getItem(authStorageKey))?.user?.id;
+    return typeof id === "string" && /^[\da-f-]{36}$/i.test(id) ? id : null;
+  } catch { return null; }
+}
+
+window.QuizAccount = { connect, cachedAccountId };

@@ -3,7 +3,8 @@
 (() => {
   const field = (name) => document.getElementById(`knowledge-${name}`);
   const colors = ["#ae6f45", "#628e76", "#737eb0", "#b37891", "#608f9e", "#9a8652", "#9a78ab"];
-  const chapterOrder = ["导论", ...Array.from({ length: 17 }, (_, i) =>
+  const personalCourse = window.QuizCourses?.active;
+  const chapterOrder = personalCourse ? Object.keys(personalCourse.content.topics) : ["导论", ...Array.from({ length: 17 }, (_, i) =>
     `第${["一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二", "十三", "十四", "十五", "十六", "十七"][i]}章`), "结语", "新增（必刷）"];
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -21,10 +22,10 @@
     Number(a.needsMapping) - Number(b.needsMapping) || b.questionCount - a.questionCount || a.id.localeCompare(b.id);
   const colorFor = (chapter) => colors[Math.max(0, chapterOrder.indexOf(chapter)) % colors.length];
 
-  function connect({ questions, historyEntry, inWrongLibrary, practiceQuestions, accountScope }) {
+  function connect({ questions, historyEntry, inWrongLibrary, practiceQuestions, accountScope, catalog = window.QuizKnowledgeCatalog }) {
     const root = document.getElementById("knowledge");
-    if (!root || !window.QuizKnowledgeModel || !window.QuizKnowledgeCatalog) return null;
-    const model = window.QuizKnowledgeModel.create({ questions, catalog: window.QuizKnowledgeCatalog });
+    if (!root || !window.QuizKnowledgeModel || !catalog) return null;
+    const model = window.QuizKnowledgeModel.create({ questions, catalog });
     const publicQuestions = new Map(questions.map((item) => [item.id, item]));
     const searchText = new Map();
     let snapshot = null;

@@ -27,6 +27,11 @@
     "source": "mobile/account.js"
   },
   {
+    "id": "courses",
+    "kind": "script",
+    "source": "web/scripts/courses.js"
+  },
+  {
     "id": "liquid-glass",
     "kind": "script",
     "source": "web/scripts/liquid-glass.js"

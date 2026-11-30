@@ -1,12 +1,13 @@
 "use strict";
 
-const allQuestions = Array.isArray(window.QuizData) ? window.QuizData : [];
+const allQuestions = window.QuizCourses?.active?.content.questions || (Array.isArray(window.QuizData) ? window.QuizData : []);
+const personalCourse = window.QuizCourses?.active;
 const questions = allQuestions.filter((item) => item.review_status === "可练习");
 const markedForReview = allQuestions.filter((item) => item.review_status !== "可练习");
 const byId = new Map(questions.map((item) => [item.id, item]));
 const $ = (id) => document.getElementById(id);
 const storageKey = "xigai-local-quiz-v1";
-const bankStorageKey = "xigai-practice-bank-v1";
+const bankStorageKey = personalCourse ? `xigai-practice-bank-v1:${personalCourse.course_id}` : "xigai-practice-bank-v1";
 const autoAdvanceStorageKey = "xigai-auto-advance-delay-v1";
 const answerHapticsStorageKey = "xigai-answer-haptics-v1";
 const bankLabels = { all: "全部题库", sizheng: "思政云", xuexitong: "学习通", common: "常考题" };
@@ -35,10 +36,10 @@ const optionNotes = optionalFeature("option notes", () => {
 const quizTutor = optionalFeature("question tutor", () => window.QuizTutor.connect((...args) => sync?.tutor?.(...args), openQuestionNote),
   { bind(button) { if (button) button.hidden = true; }, accountChanged() {} });
 const tutorContext = (...args) => window.QuizTutor?.questionContext?.(...args) || null;
-optionalFeature("option tutor", () => optionNotes.useTutor(quizTutor), null);
+if (!personalCourse) optionalFeature("option tutor", () => optionNotes.useTutor(quizTutor), null);
 const developmentRequests = optionalFeature("development requests", () => window.QuizDevelopmentRequests.connect((...args) => sync?.development?.(...args)),
   { accountChanged() {} });
-const chapterTopics = {
+const chapterTopics = personalCourse?.content.topics || {
   "新增（必刷）": "综合考点",
   "导论": "理论的形成、内容与地位",
   "第一章": "新时代坚持和发展中国特色社会主义",
@@ -60,7 +61,7 @@ const chapterTopics = {
   "第十七章": "全面从严治党",
   "结语": "学以致用",
 };
-const chapterPools = new Map();
+const chapterPools = new Map(personalCourse ? Object.keys(chapterTopics).map((topic) => [topic, []]) : []);
 for (const item of questions) {
   if (!chapterPools.has(item.chapter)) chapterPools.set(item.chapter, []);
   chapterPools.get(item.chapter).push(item);
@@ -88,12 +89,12 @@ let desk = null;
 let meetingTimeline = null;
 let knowledge = null;
 let deferredResume = null;
-let state = guestState();
+let state = personalCourse ? { history: {}, stars: {}, notes: {}, session: null, drafts: {}, chapterTests: {} } : guestState();
 let guestStore = null;
 let guestWrites = Promise.resolve();
 const guestUnsaved = new Map();
 let activeAccountId = null;
-let accountSwitching = false;
+let accountSwitching = Boolean(personalCourse);
 let accountScopeRevision = 0;
 let persistenceRevision = 0;
 pageContent.inert = true;
@@ -304,7 +305,10 @@ function view(name) {
   answerMotion = null;
   const wasAnswering = !$("quiz").hidden;
   const answering = name === "quiz";
-  for (const id of ["setup", "quiz", "result", "library", "desk", "knowledge", "profile"]) $(id).hidden = id !== name;
+  const destination = name === "desk" && personalCourse ? "course-private-desk" : name;
+  for (const id of ["setup", "quiz", "result", "library", "desk", "course-private-desk", "knowledge", "profile"]) {
+    $(id).hidden = id !== destination;
+  }
   document.documentElement.classList.toggle("question-swipe-active", answering);
   if (nativeNavigation && answering !== wasAnswering) {
     nativeNavigation.postMessage({ kind: "question-swipe", enabled: answering }).catch(() => {});
@@ -514,7 +518,8 @@ function chapterQuestions(chapter, bank = selectedBank) {
 }
 
 function requiresAnswer(id) {
-  return byId.get(id)?.type !== "填空";
+  const item = byId.get(id);
+  return Boolean(item && item.type !== "填空" && item.type !== "简答");
 }
 
 function chapterStudy(chapter, bank) {
@@ -549,7 +554,7 @@ function selectBank(bank) {
   const common = bank === "common";
   const total = bankQuestions(bank).length.toLocaleString("zh-CN");
   $("inventory").textContent = `${total} 道${common ? "常考题" : "原题"}`;
-  $("setup-heading").textContent = common ? "常考题章节" : "章节路线";
+  $("setup-heading").textContent = personalCourse ? "专题路线" : common ? "常考题章节" : "章节路线";
   const chapterSelect = $("chapter");
   const previous = chapterSelect.value;
   const chapters = [...chapterPools.keys()].filter((chapter) => chapterQuestions(chapter).length);
@@ -565,13 +570,16 @@ function setup() {
   $("stat-wrong").onclick = () => showTab("wrong", true);
   $("stat-starred").onclick = () => showTab("starred", true);
   $("chapter").append(makeOption("全部章节", ""));
-  for (const name of new Set(allQuestions.map((item) => item.chapter))) {
+  const chapterOrder = personalCourse ? chapterPools.keys() : new Set(allQuestions.map((item) => item.chapter));
+  for (const name of chapterOrder) {
     $("chapter").append(makeOption(name, name));
     const pool = chapterPools.get(name);
     if (pool?.length) $("chapter-list").append(makeChapterCard(name, pool.length));
   }
   if (questions.some((item) => item.chapter === "新增（必刷）")) $("chapter").value = "新增（必刷）";
-  for (const kind of ["单选", "多选", "判断", "填空"]) {
+  const types = ["单选", "多选", "判断", "填空"];
+  if (questions.some((item) => item.type === "简答")) types.push("简答");
+  for (const kind of types) {
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.type = "checkbox";
@@ -580,7 +588,7 @@ function setup() {
     label.append(input, kind + "题");
     $("types").append(label);
   }
-  const allowSources = questions.some((item) => inBank(item, "xuexitong"));
+  const allowSources = !personalCourse && questions.some((item) => inBank(item, "xuexitong"));
   const allowCommon = sharedQuestions.size > 0 || questions.some((item) => item.common_question_id);
   const reviewBanks = allowSources ? ["all", "sizheng", "xuexitong"] : ["all"];
   if (allowCommon) reviewBanks.push("common");
@@ -1556,9 +1564,9 @@ function renderLibrary() {
   const plan = wrong && wrongChapter ? chapterStudy(wrongChapter, wrongBank) : null;
   const list = $("library-list");
   $("library-title").textContent = plan ? `${plan.chapter} · 错题复练` : wrong ? "错题本" : title;
-  $("wrong-share").hidden = !wrong || Boolean(plan) || !shareableWrongQuestions().length;
-  $("wrong-import").hidden = !wrong || Boolean(plan);
-  renderImportedWrongBooks(wrong && !plan);
+  $("wrong-share").hidden = Boolean(personalCourse) || !wrong || Boolean(plan) || !shareableWrongQuestions().length;
+  $("wrong-import").hidden = Boolean(personalCourse) || !wrong || Boolean(plan);
+  renderImportedWrongBooks(!personalCourse && wrong && !plan);
   $("library-back").hidden = !profileLibrary && !plan;
   $("library-back").textContent = plan ? "返回错题本" : "返回我的旅程";
   $("wrong-bank-field").hidden = !wrong || Boolean(plan) || $("wrong-bank").options.length < 2;
@@ -1655,6 +1663,12 @@ function historyOptionLabel(item, answer) {
   return item.options[answer] ? `${answer}　${item.options[answer]}` : answer;
 }
 
+function referenceAnswerLabels(item) {
+  const answers = item.blank_answers?.map((choices) => choices.join(" / ")) || item.answer;
+  return personalCourse && item.type === "填空" && answers.length > 1
+    ? answers.map((answer, index) => `第 ${index + 1} 空　${answer}`) : answers;
+}
+
 function renderHistoryAnswer(item) {
   const key = historyRecordId(item.id);
   const entry = state.history[key] || {};
@@ -1680,7 +1694,8 @@ function showHistoryQuestion(item, practice = false, readOnly = false) {
   $("history-question-redo").hidden = readOnly;
   dialog.dataset.questionId = item.id;
   dialog.dataset.practice = String(practice);
-  $("history-question-meta").textContent = `${item.chapter} · ${item.type}题`;
+  const number = personalCourse ? ` · 原题 ${item.number}` : "";
+  $("history-question-meta").textContent = `${item.chapter} · ${item.type}题${number}`;
   appendCommonQuestionBadge($("history-question-meta"), item);
   $("history-question-title").textContent = item.stem;
   const rows = Object.entries(item.options).map(([letter, text]) => {
@@ -1693,13 +1708,12 @@ function showHistoryQuestion(item, practice = false, readOnly = false) {
   $("history-question-options").replaceChildren(...rows);
   $("history-question-options").hidden = !rows.length;
   renderHistoryAnswer(item);
-  const answers = item.blank_answers?.map((choices) => choices.join(" / ")) ||
-    item.answer.map((answer) => historyOptionLabel(item, answer));
+  const answers = referenceAnswerLabels(item).map((answer) => historyOptionLabel(item, answer));
   $("history-question-answer").textContent = answers.join("\n");
   const study = optionNotes.study(item);
   $("history-question-study").hidden = !study?.explanation;
   $("history-question-explanation").textContent = study?.explanation || "";
-  quizTutor.bind($("history-tutor-open"), tutorContext(item, {
+  quizTutor.bind($("history-tutor-open"), personalCourse ? null : tutorContext(item, {
     revealed: true, selected: state.history[item.id]?.selected || [],
   }));
   $("history-note-open").onclick = () => openQuestionNote(item.id, "", $("history-note-open"));
@@ -1908,7 +1922,8 @@ function updateAvailability() {
     if (!row) continue;
     const { total, answered } = row;
     card.dataset.count = row.pool.length;
-    card.querySelector(".chapter-count").textContent = total ? `${answered} / ${total} 道已练` : `${row.pool.length} 道填空`;
+    card.querySelector(".chapter-count").textContent = total ? `${answered} / ${total} 道已练`
+      : `${row.pool.length} 道${personalCourse ? "参考题" : "填空"}`;
     card.style.setProperty("--chapter-progress", `${total ? 100 * answered / total : 0}%`);
     const step = total && answered === total ? "done" : row === routeChapter ? "next" : "open";
     card.dataset.adventureState = step;
@@ -2222,7 +2237,8 @@ function renderQuestion() {
   syncNativeQuestionPosition();
   const progress = renderRoundProgress(session);
   const source = bank === "sizheng" || bank === "xuexitong" ? bankLabels[bank] : item.source || bankLabels.sizheng;
-  $("kind").textContent = `${item.type}题 · ${source}`;
+  const number = personalCourse ? ` · 原题 ${item.number}` : "";
+  $("kind").textContent = `${item.type}题 · ${source}${number}`;
   renderCommonQuestionBadge($("common-question-badge"), item);
   $("option-hint").hidden = item.type !== "多选" || memoryMode || Boolean(result);
   $("option-hint").textContent = testing ? "可选多项" : "选齐后提交";
@@ -2261,7 +2277,7 @@ function renderQuestion() {
     : result.roundSelection?.length
       ? `最近的记录仅保存了判分。\n本轮保存的作答\n${result.roundSelection.map((answer) => historyOptionLabel(item, answer)).join("\n")}`
       : "这条早期记录未保存所选答案。";
-  const answerLabels = item.blank_answers?.map((choices) => choices.join(" / ")) || item.answer;
+  const answerLabels = referenceAnswerLabels(item);
   $("answer-text").textContent = showAnswer ? answerLabels.map((answer) => {
     const option = item.options[answer];
     return option && item.type !== "判断" ? `${answer}　${option}` : option || answer;
@@ -2274,7 +2290,7 @@ function renderQuestion() {
   $("source").hidden = !showAnswer || !item.source_image;
   $("source").href = item.source_image || "#";
   const study = showAnswer && optionNotes.study(item);
-  quizTutor.bind($("quiz-tutor-open"), testing ? null : tutorContext(item, {
+  quizTutor.bind($("quiz-tutor-open"), testing || personalCourse ? null : tutorContext(item, {
     revealed: showAnswer, selected,
   }));
   const noteButton = $("quiz-note-open");
@@ -2357,7 +2373,7 @@ function recordAnswer(session, item, selected, timestamp) {
   const attempt = {
     event_id: randomId(), question_id: item.id, selected: [...selected].sort(), occurred_at: timestamp,
     mode: session.mode === "chapter-test" ? "chapter-test" : (session.wrongBookReview || session.routePlan?.kind === "review") ? "review" : "practice",
-    catalog_version: window.QuizCatalog?.version || "legacy-inline",
+    catalog_version: window.QuizCourses?.active?.bank_version || window.QuizCatalog?.version || "legacy-inline",
   };
   return ["history", id, entry, attempt];
 }
@@ -2507,11 +2523,13 @@ function completeRound(changes = []) {
   $("result").dataset.reviewCleared = String(Boolean(wrongBook));
   renderWrongBookHistory($("result-wrong-history"), wrongBook ? session.wrongBookOriginalIds : [], wrongBook ? session : null);
   $("result-title").textContent = wrongBook ? (passed ? `${chapter} · 已通过` : "本轮错题已清空")
-    : !round.length ? "填空题查看完成" : testMode ? wrong.length ? "整章测验完成" : "整章测验通过"
+    : !round.length ? (personalCourse ? "参考题查看完成" : "填空题查看完成")
+    : testMode ? wrong.length ? "整章测验完成" : "整章测验通过"
     : reviewing ? "本轮错题复练完成" : route && !route.remaining.length ? "本章练习完成"
     : memoryMode ? "本次背诵完成" : "本次练习完成";
   $("score").textContent = wrongBook ? `答对 ${round.length} / ${round.length} 道 · 剩 0 道错题`
-    : !round.length ? `本轮有 ${session.ids.length} 道填空题。` : memoryMode ? `已复习 ${session.ids.length} 道。` : usesChapterHistory(session)
+    : !round.length ? `本轮查看了 ${session.ids.length} 道${personalCourse ? "参考题" : "填空题"}。`
+    : memoryMode ? `已复习 ${session.ids.length} 道。` : usesChapterHistory(session)
     ? `本章已答 ${round.length} 道 · 答对 ${round.length - wrong.length} 道`
     : `答对 ${round.length - wrong.length} 道，共 ${round.length} 道。`;
   const retry = $("retry");
@@ -3205,7 +3223,7 @@ function receiveStudyState(remote, reset) {
 
 connectLibrarySwipe();
 async function initializeStudy() {
-  try {
+  if (!personalCourse) try {
     if (persistence?.createStore) {
       guestStore = await persistence.createStore({ scope: "guest", guest: true, legacyKey: storageKey, randomId });
       state = persistence.stateFromCache(await guestStore.read());
@@ -3214,13 +3232,17 @@ async function initializeStudy() {
   } catch {
     $("storage-status").textContent = "本机记录未能打开，本次记录暂留在当前页面。";
   }
+  window.QuizCourses?.setup(async () => {
+    if (await sync?.flush?.() === false) throw new Error("course_switch_progress_not_saved");
+    try { await nativeNavigation?.postMessage({ kind: "tab", tab: "practice", animate: false }); } catch {}
+  });
   setup();
-const leaderboard = optionalFeature("leaderboard", () => window.QuizLeaderboard?.connect({
+const leaderboard = personalCourse ? null : optionalFeature("leaderboard", () => window.QuizLeaderboard?.connect({
   signedIn: () => Boolean(sync?.enabled()),
   rpc: (name, params) => sync.deskRpc(name, params),
   login: () => $("account-button").click(),
 }), null);
-meetingTimeline = optionalFeature("meeting timeline", () => window.QuizMeetingTimeline?.connect({
+meetingTimeline = personalCourse ? null : optionalFeature("meeting timeline", () => window.QuizMeetingTimeline?.connect({
   questions: byId,
   priority: commonQuestionPriority,
   practiceQuestions(ids) {
@@ -3232,7 +3254,8 @@ knowledge = optionalFeature("knowledge graph", () => window.QuizKnowledge?.conne
   questions,
   historyEntry,
   inWrongLibrary,
-  accountScope: () => activeAccountId || "guest",
+  catalog: personalCourse?.content.knowledge,
+  accountScope: () => personalCourse ? `${activeAccountId}:course:${personalCourse.course_id}` : activeAccountId || "guest",
   practiceQuestions(ids, concept) {
     if (accountSwitching) return;
     const unique = [...new Set(ids.filter((id) => byId.has(id) && requiresAnswer(id)).map(sharedQuestionId))];
@@ -3243,7 +3266,7 @@ knowledge = optionalFeature("knowledge graph", () => window.QuizKnowledge?.conne
   },
 }), null);
 if (!knowledge) $("knowledge-count").textContent = "知识图谱暂时未能加载，其他练习功能仍可使用。";
-desk = optionalFeature("study desk", () => window.QuizDesk?.connect({
+desk = personalCourse ? null : optionalFeature("study desk", () => window.QuizDesk?.connect({
   byId,
   chapters: [...chapterPools].filter(([, pool]) => pool.filter((item) => item.type !== "填空").length >= 10).map(([chapter]) => chapter),
   rpc: (name, params) => sync.deskRpc(name, params),
@@ -3272,7 +3295,7 @@ sync = optionalFeature("account", () => window.QuizAccount?.connect({
     if (questionNoteDialog.open) questionNoteDialog.close();
     leaderboard?.accountChanged();
     desk?.accountChanged(account);
-    quizTutor.accountChanged(account);
+    if (!personalCourse) quizTutor.accountChanged(account);
     developmentRequests.accountChanged(account);
   },
   progressUploaded: () => desk?.progressChanged(),

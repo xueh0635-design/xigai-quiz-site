@@ -77,6 +77,64 @@ test('the deployed legacy API accepts review drafts and enforces account ownersh
   await assert.rejects(merge(own, row(draft, 101)), /account not enrolled/);
 });
 
+test('personal course sync isolates accounts and the bundled course', async t => {
+  const db = await database([
+    '20261117194920_quiz_accounts_and_progress.sql',
+    '20261130134439_quiz_personal_courses.sql',
+  ]);
+  t.after(() => db.close());
+  const owner = randomUUID();
+  const other = randomUUID();
+  const courseId = 'fixture-art';
+  const bankVersion = 'fixture-v1';
+  const questionId = 'fixture-art-001';
+  const question = { id: questionId, type: '多选', options: { A: '甲', B: '乙', C: '丙' }, answer: ['B', 'C'] };
+  await db.query('insert into auth.users(id) values ($1), ($2)', [owner, other]);
+  await db.query('insert into public.quiz_members(account_id) values ($1), ($2)', [owner, other]);
+  await db.query("insert into public.quiz_personal_courses values ($1,$2,'课名',$3,$4::jsonb)", [
+    owner, courseId, bankVersion, JSON.stringify({ questions: [question], topics: {} }),
+  ]);
+  const as = async (account, role = 'authenticated') => {
+    await db.exec('reset role');
+    await db.query("select set_config('request.jwt.claim.sub',$1,false)", [account]);
+    await db.exec('set role ' + role);
+  };
+  const sync = async ({ account = owner, changes = [], attempts = [], cursor = 0, size = 200 } = {}) =>
+    (await db.query('select public.quiz_personal_course_sync($1,$2,$3::jsonb,$4::jsonb,$5,$6) result',
+      [account, courseId, JSON.stringify(changes), JSON.stringify(attempts), cursor, size])).rows[0].result;
+  const draft = { kind: 'draft', record_key: 'paused-session', revision: 1500, change_id: randomUUID(), payload: null };
+  const star = { kind: 'star', record_key: questionId, revision: 1500, change_id: randomUUID(), payload: true };
+  const attempt = { event_id: randomUUID(), question_id: questionId, catalog_version: bankVersion,
+    mode: 'practice', occurred_at: 1500, selected: ['C', 'B'] };
+
+  await as(owner);
+  assert.equal((await db.query('select course_id from public.quiz_personal_courses')).rows[0].course_id, courseId);
+  await assert.rejects(db.query("update public.quiz_personal_courses set title = 'other'"), /permission denied/);
+  await assert.rejects(db.query('select * from quiz_personal_private.records'), /permission denied/);
+  const page1 = await sync({ changes: [draft, star], attempts: [attempt], size: 1 });
+  assert.deepEqual(page1.ack, { attempts: [attempt.event_id], changes: [draft.change_id, star.change_id] });
+  assert.equal(page1.attemptRows[0].correct, true);
+  assert.equal(page1.has_more, true);
+  const page2 = await sync({ cursor: page1.next_cursor });
+  assert.deepEqual(page2.rows.map(({ kind, payload }) => [kind, payload]), [['draft', null], ['star', true]]);
+  assert.equal(page2.has_more, false);
+  const retry = await sync({ changes: [draft, star], attempts: [{ ...attempt, selected: ['B', 'C'] }], cursor: page2.next_cursor });
+  assert.deepEqual(retry.rows, []);
+  assert.deepEqual(retry.attemptRows, []);
+  assert.equal(retry.next_cursor, page2.next_cursor);
+  await assert.rejects(sync({ attempts: [{ ...attempt, selected: ['B'] }] }), /quiz_attempt_conflict/);
+  await assert.rejects(sync({ attempts: [{ ...attempt, event_id: randomUUID(), selected: ['D'] }] }), /quiz_invalid_attempt/);
+  assert.deepEqual((await db.query('select record_key from public.quiz_state')).rows, []);
+
+  await as(other);
+  assert.deepEqual((await db.query('select course_id from public.quiz_personal_courses')).rows, []);
+  await assert.rejects(sync(), /personal_course_access_denied/);
+  await assert.rejects(sync({ account: other }), /personal_course_access_denied/);
+  await as('', 'anon');
+  await assert.rejects(db.query('select course_id from public.quiz_personal_courses'), /permission denied/);
+  await assert.rejects(sync(), /permission denied/);
+});
+
 test('cold migrations, authorization, incremental sync and append-only attempts', async t => {
   const db = await database();
   t.after(() => db.close());
