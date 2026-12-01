@@ -180,18 +180,39 @@ test("a personal course reuses practice, references, knowledge and account-scope
   await page.locator("#study-card-practice").click();
   assert.equal(await page.locator("#question-option-analysis").isVisible(), false);
   assert.equal(await page.locator("#study-note").isVisible(), false);
+  await page.clock.install();
   await page.locator("#options button").first().click();
   assert.equal(await page.locator("#feedback").getAttribute("data-state"), "incorrect");
+  await page.clock.fastForward(5000);
+  assert.equal(await page.locator("#quiz").getAttribute("data-question-id"), "fixture-art-1");
   assert.deepEqual(await page.locator("#question-option-analysis li p").allTextContents(), ["背景 1 A", "背景 1 B"]);
   await page.evaluate(() => showHistoryQuestion(current()));
   assert.deepEqual(await page.locator("#history-option-analysis li p").allTextContents(), ["背景 1 A", "背景 1 B"]);
   await page.locator("#history-question-close").click();
   await page.locator("#star").click();
-  await page.evaluate(async () => {
+  const setAdvanceDelay = (value) => page.evaluate((delay) => {
+    const setting = $("auto-advance-delay");
+    setting.value = delay;
+    setting.dispatchEvent(new Event("change", { bubbles: true }));
+  }, value);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await setAdvanceDelay("1500");
+  await page.evaluate(() => {
     goToQuestion(1);
     choose("A"); choose("C"); submit();
-    goToQuestion(2);
-    choose("B");
+  });
+  assert.equal(await page.locator("#feedback").getAttribute("data-state"), "correct");
+  await page.clock.runFor(1499);
+  assert.equal(await page.locator("#quiz").getAttribute("data-question-id"), "fixture-art-2");
+  await page.clock.runFor(1);
+  assert.equal(await page.locator("#quiz").getAttribute("data-question-id"), "fixture-art-3");
+  await setAdvanceDelay("0");
+  await page.evaluate(() => choose("B"));
+  assert.equal(await page.locator("#feedback").getAttribute("data-state"), "correct");
+  await page.clock.runFor(5100);
+  assert.equal(await page.locator("#quiz").getAttribute("data-question-id"), "fixture-art-3");
+  await page.clock.resume();
+  await page.evaluate(async () => {
     goToQuestion(3);
     await sync.flush();
   });

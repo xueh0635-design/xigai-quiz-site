@@ -11193,12 +11193,8 @@ function submit() {
   playAnswerHaptic(outcome);
   renderQuestion();
   showAnswerStreak(session.correctStreak);
-  if (personalCourse?.content.study_revision) {
-    focusAnswer(true);
-    return;
-  }
   const delay = Number($("auto-advance-delay").value);
-  if (session.wrongBookReview && wrongBookFinished(session)) {
+  if (!personalCourse?.content.study_revision && session.wrongBookReview && wrongBookFinished(session)) {
     focusAnswer(true);
     scheduleAutoAdvance(session, Math.max(delay, 3000));
   } else if (correct && delay > 0) {
