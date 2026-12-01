@@ -45,8 +45,8 @@ after(async () => {
   if (server) await new Promise((resolve) => server.close(resolve));
 });
 
-async function context(t) {
-  const value = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+async function context(t, options = {}) {
+  const value = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce", ...options });
   await value.route("https://**", (route) => route.abort()); // Never contact the production backend.
   t.after(() => value.close());
   return value;
@@ -54,7 +54,7 @@ async function context(t) {
 const ready = (page) => page.waitForFunction(() => document.documentElement.dataset.studyReady === "true");
 
 test("a personal course reuses practice, references, knowledge and account-scoped progress", async (t) => {
-  const ctx = await context(t);
+  const ctx = await context(t, { isMobile: true, hasTouch: true });
   const owner = "10000000-0000-4000-8000-000000000001";
   const other = "10000000-0000-4000-8000-000000000002";
   const topic = "专题练习";
@@ -146,10 +146,33 @@ test("a personal course reuses practice, references, knowledge and account-scope
   assert.match(await page.locator("#study-card-answer").textContent(), /B.*乙/);
   assert.equal(await page.locator("#study-card-explanation").textContent(), "解析 1");
   assert.deepEqual(await page.locator("#study-card-options li p").allTextContents(), ["背景 1 A", "背景 1 B"]);
-  await page.locator("#study-card-next").click();
+  assert.equal(await page.getByRole("button", { name: /^(上一张|下一张)$/ }).count(), 0);
+  assert.equal(await page.getByText("左右滑动翻卡").isVisible(), true);
+  const touch = await ctx.newCDPSession(page);
+  async function swipe(dx) {
+    const x = dx < 0 ? 280 : 110;
+    const y = 510;
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (const fraction of [0.25, 0.6, 1]) {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchMove",
+        touchPoints: [{ x: x + dx * fraction, y }] });
+    }
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  await swipe(150);
+  assert.equal(await page.locator("#study-card-position").textContent(), "第 1 / 5 张");
+  await swipe(-150);
   assert.match(await page.locator("#study-card-answer").textContent(), /A.*甲\nC.*丙/);
-  await page.locator("#study-card-previous").click();
-  for (let step = 0; step < 4; step++) await page.locator("#study-card-next").click();
+  await touch.send("Input.synthesizeScrollGesture", {
+    x: 190, y: 510, yDistance: -175, speed: 410, gestureSourceType: "touch", preventFling: true,
+  });
+  assert.equal(await page.locator("#study-card-position").textContent(), "第 2 / 5 张");
+  await swipe(150);
+  assert.equal(await page.locator("#study-card-position").textContent(), "第 1 / 5 张");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.locator("#study-card-position").textContent(), "第 2 / 5 张");
+  for (let step = 0; step < 4; step++) await swipe(-150);
+  assert.equal(await page.locator("#study-card-position").textContent(), "第 5 / 5 张");
   assert.equal(await page.locator("#study-card-answer").textContent(), "参考答案正文");
   assert.equal(await page.locator("#study-card-answer-label").textContent(), "参考答案");
   assert.equal(await page.evaluate(() => state.session), null);

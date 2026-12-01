@@ -69,7 +69,9 @@ for (const item of questions) {
 const reducedMotion = window.QuizWorldMotion?.preference || matchMedia("(prefers-reduced-motion: reduce)");
 const studyDay = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", year: "numeric", month: "numeric", day: "numeric" });
 const pageContent = document.querySelector("main");
-const lessonCard = document.querySelector(".lesson-card");
+const lessonCard = $("quiz").querySelector(".lesson-card");
+const studyCardPanel = $("study-cards");
+const studyCardSurface = studyCardPanel.querySelector(".lesson-card");
 let selectedTab = "practice";
 let selectedBank = "all";
 let inspectedChapter = null;
@@ -305,15 +307,19 @@ function view(name) {
   answerMotion?.cancel();
   answerMotion = null;
   const wasAnswering = !$("quiz").hidden;
+  const wasSwipeable = wasAnswering || !studyCardPanel.hidden;
   const answering = name === "quiz";
+  const swipeable = answering || name === "study-cards";
   const destination = name === "desk" && personalCourse ? "course-private-desk" : name;
   for (const id of ["setup", "study-cards", "quiz", "result", "library", "desk", "course-private-desk", "knowledge", "profile"]) {
     $(id).hidden = id !== destination;
   }
-  document.documentElement.classList.toggle("question-swipe-active", answering);
-  if (nativeNavigation && answering !== wasAnswering) {
-    nativeNavigation.postMessage({ kind: "question-swipe", enabled: answering }).catch(() => {});
-    syncNativeQuestionPosition();
+  document.documentElement.classList.toggle("question-swipe-active", swipeable);
+  if (nativeNavigation) {
+    if (swipeable !== wasSwipeable) {
+      nativeNavigation.postMessage({ kind: "question-swipe", enabled: swipeable }).catch(() => {});
+    }
+    if (answering !== wasAnswering) syncNativeQuestionPosition();
   }
   $("overview").hidden = name !== "setup";
   desk?.show(name === "desk");
@@ -322,7 +328,7 @@ function view(name) {
 
 function animatePage(horizontal, vertical, duration = 210) {
   pageMotion?.cancel();
-  const surface = $("quiz").hidden ? pageContent : lessonCard;
+  const surface = !$("quiz").hidden ? lessonCard : studyCardPanel.hidden ? pageContent : studyCardSurface;
   pageMotion = window.QuizWorldMotion?.page(surface, horizontal, vertical, duration);
 }
 
@@ -1777,9 +1783,8 @@ function openStudyCards(plan) {
   renderStudyCard();
 }
 
-function renderStudyCard(direction = 0, focus = true) {
-  const { items, chapter } = studyCards;
-  const index = studyCards.index = Math.max(0, Math.min(studyCards.index + direction, items.length - 1));
+function renderStudyCard(focus = true) {
+  const { items, chapter, index } = studyCards;
   const item = items[index];
   const study = optionNotes.study(item);
   const last = index === items.length - 1;
@@ -1793,8 +1798,6 @@ function renderStudyCard(direction = 0, focus = true) {
   const link = studySourceLink(study?.source);
   $("study-card-source").replaceChildren(...(link ? ["延伸阅读 · ", link] : []));
   $("study-card-source").hidden = !link;
-  $("study-card-previous").disabled = index === 0;
-  $("study-card-next").hidden = last;
   $("study-card-practice").hidden = !last;
   if (focus) {
     $("study-card-question").focus({ preventScroll: true });
@@ -1802,8 +1805,19 @@ function renderStudyCard(direction = 0, focus = true) {
   }
 }
 
-$("study-card-previous").onclick = () => renderStudyCard(-1);
-$("study-card-next").onclick = () => renderStudyCard(1);
+function studyCardDestination(cards, direction) {
+  const index = cards.index + direction;
+  return index >= 0 && index < cards.items.length ? index : null;
+}
+
+function turnStudyCard(direction) {
+  const index = studyCardDestination(studyCards, direction);
+  if (index === null) return;
+  studyCards.index = index;
+  renderStudyCard();
+  animatePage(direction * 36, 0);
+}
+
 $("study-card-back").onclick = () => {
   inspectedChapter = studyCards.chapter;
   view("setup");
@@ -2745,14 +2759,19 @@ $("option-notes-open").onclick = (event) => {
 };
 document.addEventListener("keydown", (event) => {
   cancelAutoAdvance();
-  if (accountSwitching || event.target === $("question-position") || $("quiz").hidden || document.querySelector("dialog[open]") ||
+  const studying = !studyCardPanel.hidden;
+  if (accountSwitching || event.target === $("question-position") || (!studying && $("quiz").hidden) || document.querySelector("dialog[open]") ||
       event.ctrlKey || event.metaKey || event.altKey ||
       event.repeat || event.isComposing) return;
   const key = event.key.toUpperCase();
   const editing = document.activeElement.matches("input, textarea, select, [contenteditable]");
   if (!editing && (key === "ARROWLEFT" || key === "ARROWRIGHT")) {
     event.preventDefault();
-    moveQuestion(key === "ARROWLEFT" ? -1 : 1);
+    const direction = key === "ARROWLEFT" ? -1 : 1;
+    if (studying) turnStudyCard(direction);
+    else moveQuestion(direction);
+  } else if (studying) {
+    return;
   } else if (!editing && /^[A-H]$/.test(key)) {
     event.preventDefault();
     choose(key);
@@ -2778,6 +2797,11 @@ function canSwipeQuestion() {
   // Leave one-finger pans to the browser while a reader magnifies the page.
   return (window.visualViewport?.scale ?? 1) <= 1 && !accountSwitching &&
     !$("quiz").hidden && current() && !document.querySelector("dialog[open]:not([data-inline])");
+}
+
+function canSwipeStudyCard() {
+  return (window.visualViewport?.scale ?? 1) <= 1 && !accountSwitching &&
+    !studyCardPanel.hidden && studyCards && !document.querySelector("dialog[open]");
 }
 
 function syncNativeQuestionPosition() {
@@ -2811,14 +2835,18 @@ questionPositionSlider.addEventListener("pointercancel", () => {
   previewQuestionPosition(state.session, questionPositionSlider.valueAsNumber);
 });
 
-function connectQuestionSwipe() {
+function connectPageSwipe() {
   const horizontalRatio = 1.12;
+  const quizPage = { surface: lessonCard, active: () => canSwipeQuestion() && state.session,
+    destination: questionDestination, turn: (direction) => moveQuestion(direction, true) };
+  const studyPage = { surface: studyCardSurface, active: () => canSwipeStudyCard() && studyCards,
+    destination: studyCardDestination, turn: turnStudyCard };
   let gesture = null;
 
   function clearGesture() {
     const start = gesture;
     gesture = null;
-    lessonCard.style.removeProperty("translate");
+    start.page.surface.style.removeProperty("translate");
     return start;
   }
 
@@ -2831,10 +2859,10 @@ function connectQuestionSwipe() {
   window.visualViewport?.addEventListener("resize", syncZoomGestures);
   syncZoomGestures();
 
-  function settle(offset) {
-    if (reducedMotion.matches || !offset || !lessonCard.animate) return;
+  function settle({ page, offset }) {
+    if (reducedMotion.matches || !offset || !page.surface.animate) return;
     pageMotion?.cancel();
-    pageMotion = lessonCard.animate([
+    pageMotion = page.surface.animate([
       { translate: `${offset}px 0` },
       { translate: "0 0" },
     ], { duration: 150, easing: "cubic-bezier(.20,.72,.22,1)" });
@@ -2845,21 +2873,23 @@ function connectQuestionSwipe() {
     const field = event.target.closest?.("input, textarea, select, [contenteditable]");
     const readingNote = field === questionNoteText && questionNoteDialog.hasAttribute("data-inline") &&
       document.activeElement !== questionNoteText;
-    if (!canSwipeQuestion() || event.touches.length !== 1 ||
+    const deck = studyPage.active();
+    const page = deck ? studyPage : quizPage;
+    const pageState = deck || quizPage.active();
+    if (!pageState || event.touches.length !== 1 ||
         (field && !readingNote) ||
         window.getSelection()?.toString()) return;
     const touch = event.touches[0];
-    const session = state.session;
     gesture = {
       id: touch.identifier, x: touch.clientX, y: touch.clientY, time: event.timeStamp,
-      session, index: session.index, offset: 0,
+      page, pageState, index: pageState.index, offset: 0,
     };
   }, { passive: true });
 
   document.addEventListener("touchmove", (event) => {
     if (!gesture) return;
     const touch = event.touches[0];
-    if (!canSwipeQuestion() || event.touches.length !== 1 || touch.identifier !== gesture.id || !event.cancelable) {
+    if (gesture.page.active() !== gesture.pageState || event.touches.length !== 1 || touch.identifier !== gesture.id || !event.cancelable) {
       clearGesture();
       return;
     }
@@ -2877,16 +2907,15 @@ function connectQuestionSwipe() {
     }
     event.preventDefault();
     if (reducedMotion.matches) return;
-    const available = questionDestination(gesture.session, -Math.sign(dx)) !== null;
+    const available = gesture.page.destination(gesture.pageState, -Math.sign(dx)) !== null;
     gesture.offset = Math.sign(dx) * Math.min(available ? 48 : 14, horizontal * (available ? .62 : .22));
-    lessonCard.style.translate = `${gesture.offset}px 0`;
+    gesture.page.surface.style.translate = `${gesture.offset}px 0`;
   }, { passive: false, capture: true });
 
   document.addEventListener("touchend", (event) => {
     if (!gesture) return;
     const start = clearGesture();
-    if (!canSwipeQuestion() || state.session !== start.session ||
-        state.session.index !== start.index) return;
+    if (start.page.active() !== start.pageState || start.pageState.index !== start.index) return;
     const touch = [...event.changedTouches].find((point) => point.identifier === start.id);
     if (!touch) return;
     const dx = touch.clientX - start.x;
@@ -2897,19 +2926,19 @@ function connectQuestionSwipe() {
     // A horizontal drag over a button should never activate that button.
     if ((start.horizontal || swipe) && event.cancelable) event.preventDefault();
     const direction = -Math.sign(dx);
-    if (swipe && questionDestination(start.session, direction) !== null) {
-      moveQuestion(direction, true);
+    if (swipe && start.page.destination(start.pageState, direction) !== null) {
+      start.page.turn(direction);
     } else {
-      settle(start.offset, false);
+      settle(start);
     }
   }, { passive: false, capture: true });
 
   document.addEventListener("touchcancel", () => {
-    if (gesture) settle(clearGesture().offset, false);
+    if (gesture) settle(clearGesture());
   }, { passive: true });
 }
 
-connectQuestionSwipe();
+connectPageSwipe();
 
 function connectTabLens() {
   const lastTab = tabButtons.length - 1;
@@ -3058,8 +3087,8 @@ function connectTabLens() {
   tabDock.addEventListener("pointerdown", (event) => {
     const index = tabButtons.indexOf(event.target.closest("[data-study-tab]"));
     if (!event.isPrimary || event.button !== 0 || gesture || index < 0) return;
-    // In a quiz, the touch swipe turns the question while a tap still selects the tab.
-    if (event.pointerType === "touch" && !$("quiz").hidden) {
+    // On a paged reading surface, a swipe turns the page while a tap still selects the tab.
+    if (event.pointerType === "touch" && (!$("quiz").hidden || !studyCardPanel.hidden)) {
       skipClick = false;
       return;
     }
@@ -3134,9 +3163,13 @@ if (nativeNavigation) {
       if (tabButtons.some((button) => button.dataset.studyTab === tab)) showTab(tab, animate, true);
     },
     swipeQuestion(direction) {
-      if ((direction !== 1 && direction !== -1) || !canSwipeQuestion() || window.getSelection()?.toString()) return;
-      cancelAutoAdvance();
-      moveQuestion(direction, true);
+      if ((direction !== 1 && direction !== -1) || window.getSelection()?.toString()) return;
+      if (canSwipeStudyCard()) {
+        turnStudyCard(direction);
+      } else if (canSwipeQuestion()) {
+        cancelAutoAdvance();
+        moveQuestion(direction, true);
+      }
     },
     setQuestionPosition(number, action, revision) {
       if (!canSwipeQuestion() || revision !== nativeQuestionRevision ||
@@ -3315,7 +3348,7 @@ connectLibrarySwipe();
 window.addEventListener("quiz-course-study-updated", () => {
   updateAvailability();
   if (!$("quiz").hidden && current()) renderQuestion();
-  if (!$("study-cards").hidden && studyCards) renderStudyCard(0, false);
+  if (!studyCardPanel.hidden && studyCards) renderStudyCard(false);
 });
 async function initializeStudy() {
   if (!personalCourse) try {

@@ -15,6 +15,7 @@ function app(scale = 1) {
   const handlers = new Map();
   const viewportHandlers = new Map();
   const moves = [];
+  const cardMoves = [];
   const session = { ids: ["q1", "q2", "q3"], index: 1 };
   const context = {
     window: { visualViewport: { scale, addEventListener: (name, handler) => viewportHandlers.set(name, handler) }, getSelection: () => null },
@@ -27,17 +28,21 @@ function app(scale = 1) {
     current: () => ({ id: session.ids[session.index] }),
     state: { session },
     lessonCard: { style: { removeProperty() {} } },
+    studyCardPanel: { hidden: true },
+    studyCardSurface: { style: { removeProperty() {} } },
+    studyCards: null,
     reducedMotion: { matches: true },
     pageMotion: null,
     questionDestination: (_, direction) => session.index + direction,
     moveQuestion: (direction) => moves.push(direction),
+    turnStudyCard: (direction) => cardMoves.push(direction),
     cancelAutoAdvance() {},
   };
   const nativeStart = practice.indexOf("  window.QuizNativeUI = {");
   assert.ok(nativeStart >= 0);
   const native = practice.slice(nativeStart, practice.indexOf("\n  };", nativeStart) + 5);
-  runInNewContext([source("canSwipeQuestion"), source("connectQuestionSwipe"), native,
-    "connectQuestionSwipe();"].join("\n"), context);
+  runInNewContext([source("canSwipeQuestion"), source("canSwipeStudyCard"), source("studyCardDestination"),
+    source("connectPageSwipe"), native, "connectPageSwipe();"].join("\n"), context);
 
   const point = (x, id = 1) => ({ identifier: id, clientX: x, clientY: 100 });
   let prevented = 0;
@@ -60,7 +65,7 @@ function app(scale = 1) {
     context.window.visualViewport.scale = value;
     viewportHandlers.get("resize")();
   }
-  return { context, moves, point, touch, swipe, zoom, prevented: () => prevented };
+  return { context, moves, cardMoves, point, touch, swipe, zoom, prevented: () => prevented };
 }
 
 test("a magnified question allows horizontal panning without changing the question", () => {
@@ -106,4 +111,18 @@ test("native question swipes respect zoom and resume after returning to normal s
   model.context.window.QuizNativeUI.swipeQuestion(1);
   assert.deepEqual(model.moves, [1]);
   assert.equal(model.context.document.documentElement.style.touchAction, "");
+});
+
+test("native and web swipes turn the open learning card while respecting zoom and bounds", () => {
+  const model = app();
+  model.context.studyCardPanel.hidden = false;
+  model.context.studyCards = { items: ["first", "second"], index: 0 };
+  model.swipe(40);
+  model.swipe(-40);
+  model.context.window.QuizNativeUI.swipeQuestion(-1);
+  model.zoom(2);
+  model.swipe(-40);
+  model.context.window.QuizNativeUI.swipeQuestion(1);
+  assert.deepEqual(model.cardMoves, [1, -1]);
+  assert.deepEqual(model.moves, []);
 });

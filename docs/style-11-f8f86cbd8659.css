@@ -716,7 +716,7 @@ button:not(.primary):not(:disabled):hover { border-color: var(--world-accent); }
   background: var(--world-card);
   color: var(--world-ink);
 }
-.study-card-header, .study-card-nav {
+.study-card-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -725,8 +725,15 @@ button:not(.primary):not(:disabled):hover { border-color: var(--world-accent); }
   margin-block: 12px;
 }
 .study-card-header p, .study-card-meta { color: var(--world-muted); font-size: .88em; }
-.study-card-header button, .study-card-nav button { min-block-size: 44px; }
-.study-card-nav button { flex: 1 1 auto; }
+.study-card-pager { text-align: end; }
+.study-card-pager p { margin: 0; }
+.study-card-pager .study-card-key-hint { display: none; }
+.study-card-header button, #study-card-practice { min-block-size: 44px; }
+#study-card-practice { inline-size: 100%; margin-block-start: 12px; }
+@media (hover: hover) and (pointer: fine) {
+  .study-card-pager .study-card-swipe-hint { display: none; }
+  .study-card-pager .study-card-key-hint { display: block; }
+}
 .study-card-answer {
   margin-block: 18px;
   padding: 12px 14px;
