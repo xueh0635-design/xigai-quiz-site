@@ -89,6 +89,7 @@ let desk = null;
 let meetingTimeline = null;
 let knowledge = null;
 let deferredResume = null;
+let studyCards = null;
 let state = personalCourse ? { history: {}, stars: {}, notes: {}, session: null, drafts: {}, chapterTests: {} } : guestState();
 let guestStore = null;
 let guestWrites = Promise.resolve();
@@ -306,7 +307,7 @@ function view(name) {
   const wasAnswering = !$("quiz").hidden;
   const answering = name === "quiz";
   const destination = name === "desk" && personalCourse ? "course-private-desk" : name;
-  for (const id of ["setup", "quiz", "result", "library", "desk", "course-private-desk", "knowledge", "profile"]) {
+  for (const id of ["setup", "study-cards", "quiz", "result", "library", "desk", "course-private-desk", "knowledge", "profile"]) {
     $(id).hidden = id !== destination;
   }
   document.documentElement.classList.toggle("question-swipe-active", answering);
@@ -728,7 +729,13 @@ function makeChapterCard(chapter, total) {
   landmark.alt = "";
   medallion.append(landmark);
   card.append(medallion, description, arrow);
-  card.onclick = () => openChapter(chapter);
+  card.onclick = () => {
+    if (!personalCourse?.content.study_revision) return openChapter(chapter);
+    inspectedChapter = chapter;
+    updateAvailability();
+    $("route-study-cards").focus({ preventScroll: true });
+    $("overview").scrollIntoView({ block: "start" });
+  };
   return card;
 }
 
@@ -1683,7 +1690,12 @@ function renderHistoryAnswer(item) {
   $("history-question-selection").textContent = selected.length
     ? selected.map((answer) => historyOptionLabel(item, answer)).join("\n")
     : answered ? "这条早期记录保存了判分。" : "暂无作答记录。";
-  renderDistractorNotes(item, $("history-distractor-notes"), selected);
+  const study = optionNotes.study(item);
+  renderDistractorNotes(study?.option_analysis ? null : item, $("history-distractor-notes"), selected);
+  $("history-question-study").hidden = !study?.explanation;
+  $("history-question-explanation").textContent = study?.explanation || "";
+  renderOptionAnalysis(item, study, $("history-option-analysis"), selected);
+  renderStudyEvidence(study, "history-question-");
 }
 
 $("history-question").addEventListener("close", () => window.QuizInlinePanel?.closeCurrent(true));
@@ -1709,15 +1721,12 @@ function showHistoryQuestion(item, practice = false, readOnly = false) {
   $("history-question-options").hidden = !rows.length;
   renderHistoryAnswer(item);
   const answers = referenceAnswerLabels(item).map((answer) => historyOptionLabel(item, answer));
+  $("history-question-answer-label").textContent = requiresAnswer(item.id) ? "正确答案" : "参考答案";
   $("history-question-answer").textContent = answers.join("\n");
-  const study = optionNotes.study(item);
-  $("history-question-study").hidden = !study?.explanation;
-  $("history-question-explanation").textContent = study?.explanation || "";
   quizTutor.bind($("history-tutor-open"), personalCourse ? null : tutorContext(item, {
     revealed: true, selected: state.history[item.id]?.selected || [],
   }));
   $("history-note-open").onclick = () => openQuestionNote(item.id, "", $("history-note-open"));
-  renderStudyEvidence(study, "history-question-");
   meetingTimeline?.link($("meeting-from-history"), item.id);
   const retry = $("history-question-practice");
   retry.onclick = () => {
@@ -1758,6 +1767,51 @@ function startRouteChapter(row, bank = selectedBank) {
   if (bank !== selectedBank) selectBank(bank);
   openChapter(row.chapter, { bank });
 }
+
+function openStudyCards(plan) {
+  if (accountSwitching || !plan.pool.length) return;
+  const previous = studyCards?.chapter === plan.chapter ? studyCards.index : 0;
+  studyCards = { chapter: plan.chapter, bank: plan.bank, index: previous,
+    items: [...plan.pool].sort((a, b) => a.number - b.number) };
+  view("study-cards");
+  renderStudyCard();
+}
+
+function renderStudyCard(direction = 0, focus = true) {
+  const { items, chapter } = studyCards;
+  const index = studyCards.index = Math.max(0, Math.min(studyCards.index + direction, items.length - 1));
+  const item = items[index];
+  const study = optionNotes.study(item);
+  const last = index === items.length - 1;
+  $("study-card-position").textContent = `第 ${index + 1} / ${items.length} 张`;
+  $("study-card-meta").textContent = `${chapter} · ${item.type}题 · 原题 ${item.number}`;
+  $("study-card-question").textContent = item.stem;
+  $("study-card-answer-label").textContent = requiresAnswer(item.id) ? "正确答案" : "参考答案";
+  $("study-card-answer").textContent = referenceAnswerLabels(item).map((answer) => historyOptionLabel(item, answer)).join("\n");
+  $("study-card-explanation").textContent = study?.explanation || "";
+  renderOptionAnalysis(item, study, $("study-card-options"));
+  const link = studySourceLink(study?.source);
+  $("study-card-source").replaceChildren(...(link ? ["延伸阅读 · ", link] : []));
+  $("study-card-source").hidden = !link;
+  $("study-card-previous").disabled = index === 0;
+  $("study-card-next").hidden = last;
+  $("study-card-practice").hidden = !last;
+  if (focus) {
+    $("study-card-question").focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+}
+
+$("study-card-previous").onclick = () => renderStudyCard(-1);
+$("study-card-next").onclick = () => renderStudyCard(1);
+$("study-card-back").onclick = () => {
+  inspectedChapter = studyCards.chapter;
+  view("setup");
+  updateAvailability();
+  window.scrollTo(0, 0);
+  $("route-study-cards").focus({ preventScroll: true });
+};
+$("study-card-practice").onclick = () => openChapter(studyCards.chapter, { bank: studyCards.bank });
 
 function renderRouteStops(chapters, selected) {
   const container = $("route-stops");
@@ -1827,6 +1881,9 @@ function renderLearningRoute(chapters, currentChapter, resume) {
   const review = $("route-answers");
   const next = $("route-next");
   const chapter = currentChapter?.chapter;
+  const cards = $("route-study-cards");
+  cards.hidden = !chapter || !personalCourse?.content.study_revision;
+  cards.onclick = cards.hidden ? null : () => openStudyCards(currentChapter);
   const upcoming = currentChapter && nextUnfinishedChapter(chapters, currentChapter);
   $("course-title").textContent = chapter || "学习路线";
   $("adventure-target").textContent = chapter ? chapterTopics[chapter] || "" : "当前题库暂无习题";
@@ -2084,6 +2141,16 @@ function renderRelated(ids, session) {
   $("related-study").hidden = buttons.length === 0;
 }
 
+function studySourceLink(source) {
+  if (typeof source?.title !== "string" || typeof source.url !== "string" || !source.url.startsWith("https://")) return null;
+  const link = document.createElement("a");
+  link.href = source.url;
+  link.textContent = source.title;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
 function renderStudyEvidence(study, prefix = "") {
   const reference = study?.reference;
   const quote = reference?.quote;
@@ -2108,21 +2175,38 @@ function renderStudyEvidence(study, prefix = "") {
     passage.append(quote.slice(cursor));
   }
   if (!reference) {
-    citation.textContent = "题库口径 · 暂未定位到直接教材依据";
-    if (study?.source?.url?.startsWith("https://")) {
-      const link = document.createElement("a");
-      link.href = study.source.url;
-      link.textContent = study.source.title;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      citation.replaceChildren("文件依据 · ", link);
-    }
+    citation.textContent = personalCourse ? "" : "题库口径 · 暂未定位到直接教材依据";
+    const link = studySourceLink(study?.source);
+    if (link) citation.replaceChildren(personalCourse ? "延伸阅读 · " : "文件依据 · ", link);
     return;
   }
   const pages = reference.endPage ? `${reference.page}–${reference.endPage}` : reference.page;
   const pdfPages = reference.pdfEndPage ? `${reference.pdfPage}–${reference.pdfEndPage}` : reference.pdfPage;
   const pdfLocation = pdfPages ? `（PDF 第 ${pdfPages} 页）` : "";
   citation.textContent = `教材 · ${reference.chapter} · 第 ${pages} 页${pdfLocation}`;
+}
+
+function renderOptionAnalysis(item, study, section, selected = []) {
+  const rows = [];
+  for (const [letter, option] of Object.entries(item.options)) {
+    const reason = study?.option_analysis?.[letter];
+    if (!reason) continue;
+    const row = document.createElement("li");
+    const heading = document.createElement("h4");
+    const correct = item.answer.includes(letter);
+    heading.textContent = `${letter} · ${option}`;
+    const status = document.createElement("span");
+    status.className = "option-analysis-status";
+    status.textContent = correct ? "本题应选" : "本题不选";
+    status.dataset.correct = String(correct);
+    if (!correct && selected.includes(letter)) row.dataset.selectedWrong = "";
+    const body = document.createElement("p");
+    body.textContent = reason;
+    row.append(heading, status, body);
+    rows.push(row);
+  }
+  section.querySelector("ul").replaceChildren(...rows);
+  section.hidden = !rows.length;
 }
 
 function renderDistractorNotes(item, section, selected = []) {
@@ -2189,8 +2273,9 @@ function renderQuestionActions(session, item, result, { answered, total }) {
   const memoryMode = session.mode === "memory";
   const fill = !requiresAnswer(item.id);
   const roundDone = result && session.wrongBookReview && answered === total;
-  submitButton.hidden = !fill && (result ? !last && !roundDone : checksOnTap(item));
-  submitButton.textContent = roundDone ? "完成本轮" : fill && !last ? "下一题"
+  const reading = Boolean(personalCourse?.content.study_revision && result);
+  submitButton.hidden = !fill && (result ? !last && !roundDone && !reading : checksOnTap(item));
+  submitButton.textContent = roundDone ? "完成本轮" : (fill || reading) && !last ? "下一题"
     : fill || result ? (answered === total ? "查看结果" : "去未答题")
     : memoryMode ? (item.study?.explanation ? "显示答案与解析" : "显示答案") : "提交";
   submitButton.disabled = !fill && !result && !memoryMode && session.selected.length === 0;
@@ -2219,10 +2304,11 @@ function renderQuestion() {
   const memoryMode = session.mode === "memory";
   const testing = takingChapterTest(session);
   const fill = !requiresAnswer(item.id);
-  const showAnswer = fill || Boolean(result);
+  const showAnswer = (fill || Boolean(result)) && !(personalCourse && testing);
   const showGrade = result && !fill && !memoryMode;
   const selected = result?.selected || session.selected;
   const total = session.ids.length;
+  const study = showAnswer && optionNotes.study(item);
   view("quiz");
   $("quiz").classList.toggle("adventure-round", adventure);
   if (session.meetingPractice) $("back").textContent = "返回时间线";
@@ -2282,14 +2368,13 @@ function renderQuestion() {
     const option = item.options[answer];
     return option && item.type !== "判断" ? `${answer}　${option}` : option || answer;
   }).join("\n") : "";
-  renderDistractorNotes(result && !testing ? item : null, $("distractor-notes"), selected);
+  renderDistractorNotes(result && !testing && !study?.option_analysis ? item : null, $("distractor-notes"), selected);
   const tapCheck = checksOnTap(item);
   renderQuestionActions(session, item, result, progress);
   $("chapter-test-status").hidden = !testing;
   if (testing) renderChapterTestActions(session);
   $("source").hidden = !showAnswer || !item.source_image;
   $("source").href = item.source_image || "#";
-  const study = showAnswer && optionNotes.study(item);
   quizTutor.bind($("quiz-tutor-open"), testing || personalCourse ? null : tutorContext(item, {
     revealed: showAnswer, selected,
   }));
@@ -2297,6 +2382,7 @@ function renderQuestion() {
   noteButton.hidden = testing;
   noteButton.onclick = testing ? null : () => openQuestionNote(item.id, "", noteButton);
   $("study-note").hidden = !study;
+  renderOptionAnalysis(item, study, $("question-option-analysis"), selected);
   if (study) {
     $("explanation").textContent = study.explanation;
     $("memory").textContent = study.memory;
@@ -2438,6 +2524,10 @@ function submit() {
   playAnswerHaptic(outcome);
   renderQuestion();
   showAnswerStreak(session.correctStreak);
+  if (personalCourse?.content.study_revision) {
+    focusAnswer(true);
+    return;
+  }
   const delay = Number($("auto-advance-delay").value);
   if (session.wrongBookReview && wrongBookFinished(session)) {
     focusAnswer(true);
@@ -3222,6 +3312,11 @@ function receiveStudyState(remote, reset) {
 }
 
 connectLibrarySwipe();
+window.addEventListener("quiz-course-study-updated", () => {
+  updateAvailability();
+  if (!$("quiz").hidden && current()) renderQuestion();
+  if (!$("study-cards").hidden && studyCards) renderStudyCard(0, false);
+});
 async function initializeStudy() {
   if (!personalCourse) try {
     if (persistence?.createStore) {

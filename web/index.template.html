@@ -165,6 +165,7 @@
             <progress id="adventure-goal" value="0" aria-label="本章作答进度"></progress>
           </div>
           <div class="route-actions">
+            <button type="button" id="route-study-cards" hidden>学习卡片</button>
             <button type="button" id="adventure-start" class="primary">开始本章</button>
             <button type="button" id="route-answers" hidden>回看本章作答</button>
             <button type="button" id="route-next" hidden></button>
@@ -254,6 +255,34 @@
       </button>
       <nav id="chapter-list" aria-label="章节"></nav>
     </section>
+    <section id="study-cards" class="panel" aria-labelledby="study-card-question" hidden>
+      <header class="study-card-header">
+        <button id="study-card-back" type="button">返回专题</button>
+        <p id="study-card-position" aria-live="polite"></p>
+      </header>
+      <article class="lesson-card">
+        <p id="study-card-meta" class="study-card-meta"></p>
+        <h2 id="study-card-question" tabindex="-1"></h2>
+        <div class="study-card-answer">
+          <h3 id="study-card-answer-label">正确答案</h3>
+          <p id="study-card-answer"></p>
+        </div>
+        <div class="study-card-analysis">
+          <h3>解析</h3>
+          <p id="study-card-explanation"></p>
+        </div>
+        <section id="study-card-options" class="distractor-notes option-analysis" hidden>
+          <h3>逐项解析</h3>
+          <ul></ul>
+        </section>
+        <p id="study-card-source" class="reference" hidden></p>
+      </article>
+      <nav class="study-card-nav" aria-label="学习卡片翻页">
+        <button id="study-card-previous" type="button">上一张</button>
+        <button id="study-card-next" class="primary" type="button">下一张</button>
+        <button id="study-card-practice" class="primary" type="button" hidden>开始本专题答题</button>
+      </nav>
+    </section>
     <section id="quiz" class="panel" hidden aria-labelledby="question">
       <header class="lesson-header">
         <div class="quiz-bar">
@@ -312,6 +341,10 @@
           <h3>为什么这样答</h3>
           <p id="explanation"></p>
         </div>
+        <section id="question-option-analysis" class="distractor-notes option-analysis" hidden>
+          <h3>逐项解析</h3>
+          <ul></ul>
+        </section>
         <div id="textbook-evidence" class="lesson-textbook" hidden>
           <h3 id="textbook-label">教材原文</h3>
           <blockquote id="textbook-quote"></blockquote>
@@ -424,7 +457,7 @@
       <p id="history-question-result"></p>
       <h3>我的作答</h3>
       <p id="history-question-selection"></p>
-      <h3>正确答案</h3>
+      <h3 id="history-question-answer-label">正确答案</h3>
       <p id="history-question-answer"></p>
       <section id="history-distractor-notes" class="distractor-notes" hidden>
         <h3>为什么不选</h3>
@@ -433,6 +466,10 @@
       <div id="history-question-study" hidden>
         <h3>解析</h3>
         <p id="history-question-explanation"></p>
+        <section id="history-option-analysis" class="distractor-notes option-analysis" hidden>
+          <h3>逐项解析</h3>
+          <ul></ul>
+        </section>
         <div id="history-question-textbook-evidence" class="lesson-textbook" hidden>
           <h3 id="history-question-textbook-label">教材原文</h3>
           <blockquote id="history-question-textbook-quote"></blockquote>

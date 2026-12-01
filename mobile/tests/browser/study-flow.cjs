@@ -63,6 +63,7 @@ test("a personal course reuses practice, references, knowledge and account-scope
     options, answer, review_status: "可练习", source: "自测",
   });
   const course = { course_id: "fixture-art", title: "艺术练习", bank_version: "fixture-v1", content: {
+    study_revision: 1,
     topics: { [topic]: "专题说明" },
     questions: [
       item(1, "单选", ["B"], { A: "甲", B: "乙" }),
@@ -73,6 +74,11 @@ test("a personal course reuses practice, references, knowledge and account-scope
     ],
     knowledge: { concepts: [{ id: "art", chapter: topic, title: "艺术作品", keywords: ["题面"], summary: "形式与内容" }] },
   } };
+  for (const q of course.content.questions) {
+    q.study = { explanation: `解析 ${q.number}` };
+    if (["单选", "多选"].includes(q.type)) q.study.option_analysis =
+      Object.fromEntries(Object.keys(q.options).map((letter) => [letter, `背景 ${q.number} ${letter}`]));
+  }
   const calls = [];
   await ctx.exposeBinding("trackCourseSync", (_source, call) => calls.push(call));
   const page = await ctx.newPage();
@@ -119,6 +125,15 @@ test("a personal course reuses practice, references, knowledge and account-scope
     return first.id;
   });
   await page.locator("#back").click();
+  await page.evaluate((id) => {
+    const key = `xigai-course-content-v1:${id}`;
+    const cached = JSON.parse(localStorage.getItem(key));
+    for (const entry of cached) {
+      delete entry.content.study_revision;
+      for (const question of entry.content.questions) delete question.study;
+    }
+    localStorage.setItem(key, JSON.stringify(cached));
+  }, owner);
   await picker.click();
   await page.getByRole("button", { name: "艺术练习", exact: true }).click();
   await ready(page);
@@ -126,9 +141,28 @@ test("a personal course reuses practice, references, knowledge and account-scope
   assert.equal(await page.locator("#inventory").textContent(), "5 道原题");
   assert.equal(await page.locator('#types input[value="简答"]').count(), 1);
 
-  await page.locator("#adventure-start").click();
+  await page.locator("#route-study-cards").click();
+  assert.equal(await page.locator("#study-card-position").textContent(), "第 1 / 5 张");
+  assert.match(await page.locator("#study-card-answer").textContent(), /B.*乙/);
+  assert.equal(await page.locator("#study-card-explanation").textContent(), "解析 1");
+  assert.deepEqual(await page.locator("#study-card-options li p").allTextContents(), ["背景 1 A", "背景 1 B"]);
+  await page.locator("#study-card-next").click();
+  assert.match(await page.locator("#study-card-answer").textContent(), /A.*甲\nC.*丙/);
+  await page.locator("#study-card-previous").click();
+  for (let step = 0; step < 4; step++) await page.locator("#study-card-next").click();
+  assert.equal(await page.locator("#study-card-answer").textContent(), "参考答案正文");
+  assert.equal(await page.locator("#study-card-answer-label").textContent(), "参考答案");
+  assert.equal(await page.evaluate(() => state.session), null);
+  assert.ok(calls.every((call) => call.attempts.length === 0));
+  await page.locator("#study-card-practice").click();
+  assert.equal(await page.locator("#question-option-analysis").isVisible(), false);
+  assert.equal(await page.locator("#study-note").isVisible(), false);
   await page.locator("#options button").first().click();
   assert.equal(await page.locator("#feedback").getAttribute("data-state"), "incorrect");
+  assert.deepEqual(await page.locator("#question-option-analysis li p").allTextContents(), ["背景 1 A", "背景 1 B"]);
+  await page.evaluate(() => showHistoryQuestion(current()));
+  assert.deepEqual(await page.locator("#history-option-analysis li p").allTextContents(), ["背景 1 A", "背景 1 B"]);
+  await page.locator("#history-question-close").click();
   await page.locator("#star").click();
   await page.evaluate(async () => {
     goToQuestion(1);

@@ -57,6 +57,8 @@
   function distractor(item, letter) {
     const option = item.options[letter];
     if (!option || item.answer.includes(letter)) return;
+    const detailed = item.study?.option_analysis?.[letter];
+    if (detailed) return { option, reason: detailed };
     const reviewed = reviewedDistractor(item, letter);
     if (reviewed) return reviewed;
     const prepared = window.QuizWrongOptionReasons?.[item.id]?.[letter];
@@ -111,7 +113,8 @@
       revealed, focus: letter,
     }));
     const falseChoice = revealed ? distractor(item, letter) : null;
-    const reason = revealed ? falseChoice?.reason || contextualNote(item)?.reasons[letter] : "";
+    const reason = revealed ? questionStudy?.option_analysis?.[letter] ||
+      falseChoice?.reason || contextualNote(item)?.reasons[letter] : "";
     for (const button of tabs.children) button.setAttribute("aria-pressed", String(button.value === letter));
 
     const lead = element("header", "", "option-note-lead");

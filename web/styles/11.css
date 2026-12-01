@@ -691,6 +691,58 @@ button:not(.primary):not(:disabled):hover { border-color: var(--world-accent); }
 #quiz .study-note .memory-note h3, #result .adventure-result-hero div, #result .adventure-result-hero div > span { color: var(--world-ink); }
 #result .adventure-result-hero::before { display: none; }
 
+.option-analysis h4 { overflow-wrap: anywhere; }
+.option-analysis li p { font-size: 1em; line-height: 1.65; }
+#explanation, #history-question-explanation { white-space: pre-wrap; }
+.option-analysis-status {
+  display: inline-block;
+  margin-block: 1px 4px;
+  color: var(--world-muted);
+  font-size: .8em;
+  font-weight: 650;
+}
+.option-analysis-status[data-correct="true"] { color: var(--world-good-ink); }
+#study-cards.panel {
+  --lesson-inset: clamp(15px, 4.5vw, 30px);
+  width: min(100%, 720px);
+  margin-inline: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#study-cards .lesson-card {
+  border-color: var(--world-edge);
+  background: var(--world-card);
+  color: var(--world-ink);
+}
+.study-card-header, .study-card-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-block: 12px;
+}
+.study-card-header p, .study-card-meta { color: var(--world-muted); font-size: .88em; }
+.study-card-header button, .study-card-nav button { min-block-size: 44px; }
+.study-card-nav button { flex: 1 1 auto; }
+.study-card-answer {
+  margin-block: 18px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--world-good);
+  color: var(--world-good-ink);
+}
+.study-card-answer :is(h3,p), .study-card-analysis :is(h3,p) { margin: 0; }
+.study-card-answer p, .study-card-analysis p {
+  margin-block-start: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+#study-card-source { margin-block-end: 0; }
+
 #desk :is(.desk-surface,.live-room-overview,.live-question,.live-reveal,.live-summary) {
   border-color: var(--world-edge);
   background: var(--world-card);

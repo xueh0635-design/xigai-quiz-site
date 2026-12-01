@@ -77,16 +77,35 @@
     return false;
   }
 
+  function studyRevision(course) {
+    const revision = course?.content?.study_revision;
+    return Number.isSafeInteger(revision) && revision > 0 ? revision : 0;
+  }
+
   function receive(accountId, rows) {
     if (!accountId || accountId !== account || !Array.isArray(rows) || rows.some((row) => !isCourse(row))) return;
     const unchanged = courses.length === rows.length && courses.every((course, index) =>
-      rows[index].course_id === course.course_id && rows[index].bank_version === course.bank_version && rows[index].title === course.title);
+      rows[index].course_id === course.course_id && rows[index].bank_version === course.bank_version &&
+      rows[index].title === course.title && studyRevision(rows[index]) === studyRevision(course));
     if (unchanged) return;
     courses = rows;
     try { localStorage.setItem(listKey(account), JSON.stringify(courses)); }
     catch { /* The chooser reports an unavailable course if it cannot be persisted. */ }
-    if (active && !courses.some((course) => course.course_id === active.course_id)) backToMain();
-    else refreshControls();
+    const latest = active && courses.find((course) => course.course_id === active.course_id);
+    if (active && !latest) {
+      backToMain();
+      return;
+    }
+    refreshControls();
+    if (latest && latest.bank_version === active.bank_version && studyRevision(latest) !== studyRevision(active)) {
+      // An editorial update keeps the grading catalog and the current route intact.
+      const studies = new Map(latest.content.questions.map(({ id, study }) => [id, study]));
+      for (const question of active.content.questions) {
+        if (studies.has(question.id)) question.study = studies.get(question.id);
+      }
+      active.content.study_revision = studyRevision(latest);
+      window.dispatchEvent(new Event("quiz-course-study-updated"));
+    }
   }
 
   async function select(courseId) {
